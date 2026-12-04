@@ -1,0 +1,143 @@
+# 1) PR opened / updated: test the migration in its own environment.
+#
+# Clones the environment behind the `master` alias into `pr-<number>-<sha>`,
+# runs the migrations this PR adds, and points the `development` alias at it
+# so editors and the preview site can test the new model. If a migration
+# fails, the environment is deleted and the check fails.
+name: "Contentful: PR test environment"
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - migrations/**
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: contentful-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CF_SPACE_ID: ${{ vars.CF_SPACE_ID }}
+  CF_CMA_TOKEN: ${{ secrets.CF_CMA_TOKEN }}
+  CF_API: https://api.contentful.com
+  PR: ${{ github.event.pull_request.number }}
+
+jobs:
+  test-environment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Contentful CLI
+        run: npm install --global contentful-cli@3
+
+      - name: Find the migrations this PR adds
+        id: files
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          files=$(git diff --name-only --diff-filter=A "origin/${BASE}...HEAD" -- 'migrations/*.js' 'migrations/*.cjs' | sort | tr '\n' ' ')
+          echo "list=${files}" >> "$GITHUB_OUTPUT"
+          echo "Migrations: ${files:-none}"
+
+      - name: Create the PR environment from production
+        id: env
+        if: steps.files.outputs.list != ''
+        env:
+          SHA: ${{ github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          SRC=$(curl -sf -H "Authorization: Bearer $CF_CMA_TOKEN" \
+            "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/master" | jq -r .environment.sys.id)
+          ENV="pr-${PR}-${SHA::7}"
+          NAME=$(echo "PR #${PR} ${TITLE}" | cut -c1-60)
+          echo "Cloning $SRC (master alias) into $ENV"
+          contentful space environment create \
+            --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
+            --environment-id "$ENV" --name "$NAME" --source "$SRC" \
+            --await-processing
+          echo "id=$ENV" >> "$GITHUB_OUTPUT"
+          echo "source=$SRC" >> "$GITHUB_OUTPUT"
+
+      - name: Run the migrations
+        if: steps.files.outputs.list != ''
+        env:
+          ENV: ${{ steps.env.outputs.id }}
+          FILES: ${{ steps.files.outputs.list }}
+        run: |
+          for f in $FILES; do
+            echo "::group::Migration $f"
+            if ! contentful space migration \
+                --space-id "$CF_SPACE_ID" --environment-id "$ENV" \
+                --management-token "$CF_CMA_TOKEN" --yes "$f"; then
+              echo "::endgroup::"
+              echo "::error file=$f::Migration failed. Deleting $ENV."
+              contentful space environment delete \
+                --space-id "$CF_SPACE_ID" --environment-id "$ENV" --management-token "$CF_CMA_TOKEN"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Point the development alias at the PR environment
+        if: steps.files.outputs.list != ''
+        env:
+          ENV: ${{ steps.env.outputs.id }}
+        run: |
+          contentful space environment-alias update \
+            --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
+            --alias-id development --target-environment-id "$ENV"
+
+      - name: Delete this PR's older environments
+        if: steps.files.outputs.list != ''
+        env:
+          ENV: ${{ steps.env.outputs.id }}
+        run: |
+          curl -sf -H "Authorization: Bearer $CF_CMA_TOKEN" "$CF_API/spaces/$CF_SPACE_ID/environments?limit=100" \
+            | jq -r --arg p "pr-${PR}-" --arg keep "$ENV" \
+                '.items[] | select(.sys.id | startswith($p)) | select(.sys.id != $keep) | select((.sys.aliases // []) | length == 0) | .sys.id' \
+            | while read -r old; do
+                echo "Deleting $old"
+                contentful space environment delete --space-id "$CF_SPACE_ID" --environment-id "$old" --management-token "$CF_CMA_TOKEN"
+              done
+
+      - name: Write the PR comment
+        if: steps.files.outputs.list != ''
+        env:
+          ENV: ${{ steps.env.outputs.id }}
+          SRC: ${{ steps.env.outputs.source }}
+          FILES: ${{ steps.files.outputs.list }}
+        run: |
+          {
+            echo "### 🧪 Contentful test environment ready"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Environment | \`$ENV\` (cloned from \`$SRC\`, behind \`master\`) |"
+            echo "| Alias | \`development\` → \`$ENV\` |"
+            echo
+            echo "Migrations applied:"
+            for f in $FILES; do echo "- \`$f\`"; done
+            echo
+            echo "[Open in Contentful](https://app.contentful.com/spaces/$CF_SPACE_ID/environments/$ENV/content_types)"
+            echo
+            echo "Merging this PR runs these migrations on a fresh clone of production and swaps the \`master\` alias to it (blue/green)."
+          } > comment.md
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: marocchino/sticky-pull-request-comment@v2
+        if: steps.files.outputs.list != ''
+        with:
+          header: contentful-pr
+          path: comment.md

@@ -1,0 +1,51 @@
+# 3) PR closed (merged or not): delete its test environments.
+#
+# If `development` still points at one of them, it is moved back to the
+# environment behind `master` first (an aliased environment can't be deleted).
+name: "Contentful: delete PR test environment"
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: read
+
+env:
+  CF_SPACE_ID: ${{ vars.CF_SPACE_ID }}
+  CF_CMA_TOKEN: ${{ secrets.CF_CMA_TOKEN }}
+  CF_API: https://api.contentful.com
+  PR: ${{ github.event.pull_request.number }}
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Contentful CLI
+        run: npm install --global contentful-cli@3
+
+      - name: Move development back to production
+        run: |
+          auth="Authorization: Bearer $CF_CMA_TOKEN"
+          DEV=$(curl -sf -H "$auth" "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/development" | jq -r .environment.sys.id)
+          if [[ "$DEV" == pr-${PR}-* ]]; then
+            PROD=$(curl -sf -H "$auth" "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/master" | jq -r .environment.sys.id)
+            echo "development: $DEV → $PROD"
+            contentful space environment-alias update \
+              --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
+              --alias-id development --target-environment-id "$PROD"
+          fi
+
+      - name: Delete the PR environments
+        run: |
+          curl -sf -H "Authorization: Bearer $CF_CMA_TOKEN" "$CF_API/spaces/$CF_SPACE_ID/environments?limit=100" \
+            | jq -r --arg p "pr-${PR}-" '.items[] | select(.sys.id | startswith($p)) | .sys.id' \
+            | while read -r env; do
+                echo "Deleting $env"
+                contentful space environment delete --space-id "$CF_SPACE_ID" --environment-id "$env" --management-token "$CF_CMA_TOKEN"
+              done

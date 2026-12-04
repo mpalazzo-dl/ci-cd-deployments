@@ -1,0 +1,131 @@
+# 2) PR merged into main: blue/green release of the content model.
+#
+# Clones the environment behind the `master` alias into
+# `master-YYYY-MM-DD-HHMM`, runs the migrations the merge added, then swaps
+# the `master` alias (and `development`) to it. The site reads the alias, so
+# production switches in one step. The previous environment is kept for
+# rollback; older `master-*` environments are deleted.
+name: "Contentful: blue/green release"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - migrations/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contentful-release
+  cancel-in-progress: false
+
+env:
+  CF_SPACE_ID: ${{ vars.CF_SPACE_ID }}
+  CF_CMA_TOKEN: ${{ secrets.CF_CMA_TOKEN }}
+  CF_API: https://api.contentful.com
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Contentful CLI
+        run: npm install --global contentful-cli@3
+
+      - name: Find the migrations this push adds
+        id: files
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          files=$(git diff --name-only --diff-filter=A "$BEFORE" HEAD -- 'migrations/*.js' 'migrations/*.cjs' | sort | tr '\n' ' ')
+          echo "list=${files}" >> "$GITHUB_OUTPUT"
+          echo "Migrations: ${files:-none}"
+
+      - name: Clone production (green)
+        id: env
+        if: steps.files.outputs.list != ''
+        run: |
+          BLUE=$(curl -sf -H "Authorization: Bearer $CF_CMA_TOKEN" \
+            "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/master" | jq -r .environment.sys.id)
+          GREEN="master-$(date -u +%Y-%m-%d-%H%M)"
+          echo "Blue (live): $BLUE  Green (new): $GREEN"
+          contentful space environment create \
+            --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
+            --environment-id "$GREEN" --name "$GREEN" --source "$BLUE" \
+            --await-processing
+          echo "blue=$BLUE" >> "$GITHUB_OUTPUT"
+          echo "green=$GREEN" >> "$GITHUB_OUTPUT"
+
+      - name: Run the migrations on green
+        if: steps.files.outputs.list != ''
+        env:
+          GREEN: ${{ steps.env.outputs.green }}
+          FILES: ${{ steps.files.outputs.list }}
+        run: |
+          for f in $FILES; do
+            echo "::group::Migration $f"
+            if ! contentful space migration \
+                --space-id "$CF_SPACE_ID" --environment-id "$GREEN" \
+                --management-token "$CF_CMA_TOKEN" --yes "$f"; then
+              echo "::endgroup::"
+              echo "::error file=$f::Migration failed. Production is untouched; deleting $GREEN."
+              contentful space environment delete \
+                --space-id "$CF_SPACE_ID" --environment-id "$GREEN" --management-token "$CF_CMA_TOKEN"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Swap the master alias to green
+        if: steps.files.outputs.list != ''
+        env:
+          GREEN: ${{ steps.env.outputs.green }}
+        run: |
+          for alias in master development; do
+            contentful space environment-alias update \
+              --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
+              --alias-id "$alias" --target-environment-id "$GREEN"
+          done
+
+      - name: Keep blue for rollback, delete older releases
+        if: steps.files.outputs.list != ''
+        env:
+          BLUE: ${{ steps.env.outputs.blue }}
+          GREEN: ${{ steps.env.outputs.green }}
+        run: |
+          curl -sf -H "Authorization: Bearer $CF_CMA_TOKEN" "$CF_API/spaces/$CF_SPACE_ID/environments?limit=100" \
+            | jq -r --arg blue "$BLUE" --arg green "$GREEN" \
+                '.items[] | select(.sys.id | startswith("master-")) | select(.sys.id != $blue and .sys.id != $green) | select((.sys.aliases // []) | length == 0) | .sys.id' \
+            | while read -r old; do
+                echo "Deleting $old"
+                contentful space environment delete --space-id "$CF_SPACE_ID" --environment-id "$old" --management-token "$CF_CMA_TOKEN"
+              done
+
+      - name: Summary
+        if: steps.files.outputs.list != ''
+        env:
+          BLUE: ${{ steps.env.outputs.blue }}
+          GREEN: ${{ steps.env.outputs.green }}
+          FILES: ${{ steps.files.outputs.list }}
+        run: |
+          {
+            echo "### 🔵🟢 Contentful release"
+            echo
+            echo "\`master\`: \`$BLUE\` → **\`$GREEN\`**"
+            echo
+            echo "Migrations applied:"
+            for f in $FILES; do echo "- \`$f\`"; done
+            echo
+            echo "Roll back:"
+            echo '```bash'
+            echo "contentful space environment-alias update -s $CF_SPACE_ID -a master -e $BLUE"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
