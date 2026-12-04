@@ -1,6 +1,6 @@
 # 3) PR closed (merged or not): delete its test environments.
 #
-# If `development` still points at one of them, it is moved back to the
+# If `dev` still points at one of them, it is moved back to the
 # environment behind `master` first (an aliased environment can't be deleted).
 name: "Contentful: delete PR test environment"
 
@@ -29,16 +29,16 @@ jobs:
       - name: Install Contentful CLI
         run: npm install --global contentful-cli@3
 
-      - name: Move development back to production
+      - name: Move dev back to production
         run: |
           auth="Authorization: Bearer $CF_CMA_TOKEN"
-          DEV=$(curl -sf -H "$auth" "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/development" | jq -r .environment.sys.id)
+          DEV=$(curl -sf -H "$auth" "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/dev" | jq -r .environment.sys.id)
           if [[ "$DEV" == pr-${PR}-* ]]; then
             PROD=$(curl -sf -H "$auth" "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/master" | jq -r .environment.sys.id)
-            echo "development: $DEV → $PROD"
+            echo "dev: $DEV → $PROD"
             contentful space environment-alias update \
               --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
-              --alias-id development --target-environment-id "$PROD"
+              --alias-id dev --target-environment-id "$PROD"
           fi
 
       - name: Delete the PR environments

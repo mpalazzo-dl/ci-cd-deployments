@@ -1,7 +1,7 @@
 # 1) PR opened / updated: test the migration in its own environment.
 #
 # Clones the environment behind the `master` alias into `pr-<number>-<sha>`,
-# runs the migrations this PR adds, and points the `development` alias at it
+# runs the migrations this PR adds, and points the `dev` alias at it
 # so editors and the preview site can test the new model. If a migration
 # fails, the environment is deleted and the check fails.
 name: "Contentful: PR test environment"
@@ -90,14 +90,14 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Point the development alias at the PR environment
+      - name: Point the dev alias at the PR environment
         if: steps.files.outputs.list != ''
         env:
           ENV: ${{ steps.env.outputs.id }}
         run: |
           contentful space environment-alias update \
             --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
-            --alias-id development --target-environment-id "$ENV"
+            --alias-id dev --target-environment-id "$ENV"
 
       - name: Delete this PR's older environments
         if: steps.files.outputs.list != ''
@@ -125,7 +125,7 @@ jobs:
             echo "| | |"
             echo "|---|---|"
             echo "| Environment | \`$ENV\` (cloned from \`$SRC\`, behind \`master\`) |"
-            echo "| Alias | \`development\` → \`$ENV\` |"
+            echo "| Alias | \`dev\` → \`$ENV\` |"
             echo
             echo "Migrations applied:"
             for f in $FILES; do echo "- \`$f\`"; done

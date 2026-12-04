@@ -6,25 +6,25 @@ migration with the code, and lets GitHub Actions take it to production with a
 **blue/green alias swap**.
 
 ```
-feature-subhead ──merge export──▶ migrations/*.js ──PR──▶ pr-<n>-<sha> ◀── development alias
+feature-subhead ──merge export──▶ migrations/*.js ──PR──▶ pr-<n>-<sha> ◀── dev alias
    (dev env)                         (in Git)              (test env)
-                                                    merge ──▶ master-<date> ◀── master alias
+                                                    merge ──▶ v_1.2.0-<date> ◀── master alias
                                                               (green; blue kept for rollback)
 ```
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `contentful-pr-opened.yml` | PR to main touching `migrations/**` | Clones the env behind `master` into `pr-<n>-<sha>`, runs the PR's new migrations, points `development` at it, comments on the PR. Failed migration → env deleted, check fails |
-| `contentful-release.yml` | Push to main touching `migrations/**` | Clones the env behind `master` into `master-YYYY-MM-DD-HHMM` (green), runs the new migrations, swaps `master` and `development` to green. Keeps the previous env (blue) for rollback, deletes older ones |
-| `contentful-pr-closed.yml` | PR closed | Moves `development` back to production if it pointed at the PR env, deletes `pr-<n>-*` |
+| `contentful-pr-opened.yml` | PR to main touching `migrations/**` | Clones the env behind `master` into `pr-<n>-<sha>`, runs the PR's new migrations, points `dev` at it, comments on the PR. Failed migration → env deleted, check fails |
+| `contentful-release.yml` | Push to main touching `migrations/**` | Clones the env behind `master` into the next version, `v_<major>.<minor+1>.0-MM-DD-YY` (green), runs the new migrations, swaps `master` and `dev` to green. Keeps the previous env (blue) for rollback; deletes nothing |
+| `contentful-pr-closed.yml` | PR closed | Moves `dev` back to production if it pointed at the PR env, deletes `pr-<n>-*` |
 
 ## One-time setup
 
 1. **Aliases.** Contentful → Settings → Environments → *Set up alias*. The
-   current `master` becomes an environment (`master-2026-12-04`) behind a
-   `master` alias. Then add a custom alias `development` pointing at it.
+   current `master` becomes an environment (`v_1.0.0-12-01-26`) behind a
+   `master` alias. Then add a custom alias `dev`. (Done in this space.).
 2. **API key.** Settings → API keys → the site's key: enable the `master` and
-   `development` aliases (and your dev environment while you work in it).
+   `dev` aliases (done for Dev/Local) (and your dev environment while you work in it).
 3. **GitHub.** Repo → Settings → Secrets and variables → Actions:
    - secret `CF_CMA_TOKEN`: a CMA token
    - variable `CF_SPACE_ID`: the space id
@@ -52,11 +52,11 @@ feature-subhead ──merge export──▶ migrations/*.js ──PR──▶ pr
    git push -u origin feature/article-subhead
    gh pr create --fill
    ```
-   Action 1 runs: PR comment shows `pr-<n>-<sha>` and `development → pr-<n>-<sha>`.
-6. **Test.** Editors open the `development` alias in Contentful; the new field
-   is there. (A preview deploy pointed at `development` shows the UI.)
+   Action 1 runs: PR comment shows `pr-<n>-<sha>` and `dev → pr-<n>-<sha>`.
+6. **Test.** Editors open the `dev` alias in Contentful; the new field
+   is there. (A preview deploy pointed at `dev` shows the UI.)
 7. **Merge.** Action 2 clones production, migrates, swaps `master`. The run
-   summary shows `master: master-2026-12-04 → master-2026-12-05-1012` and the
+   summary shows `master: v_1.0.0-12-01-26 → v_1.2.0-12-05-26` and the
    rollback command. Action 3 deletes the PR env.
 8. **Clean up.** Set `.env.local` back to `master`; delete `feature-subhead`.
 
@@ -75,4 +75,4 @@ contentful space environment-alias update -s <space-id> -a master -e <blue-env>
   the release workflow has swapped `master`, or the GraphQL query fails on the
   old model. In a real pipeline the deploy job `needs:` the release job.
 - **Environment limits.** Each PR and each release holds an environment. The
-  workflows delete old ones, but count them against the plan's limit.
+  PR envs are deleted on close; release envs are kept, so delete old `v_` envs yourself. Count them against the plan's limit.

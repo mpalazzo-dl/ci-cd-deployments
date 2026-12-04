@@ -1,10 +1,10 @@
 # 2) PR merged into main: blue/green release of the content model.
 #
-# Clones the environment behind the `master` alias into
-# `master-YYYY-MM-DD-HHMM`, runs the migrations the merge added, then swaps
-# the `master` alias (and `development`) to it. The site reads the alias, so
-# production switches in one step. The previous environment is kept for
-# rollback; older `master-*` environments are deleted.
+# Clones the environment behind the `master` alias (blue) into the next
+# version, v_<major>.<minor+1>.0-MM-DD-YY (green), runs the migrations the
+# merge added, then swaps the `master` alias (and `dev`) to green. The site
+# reads the alias, so production switches in one step. Blue is kept for
+# rollback; nothing is deleted.
 name: "Contentful: blue/green release"
 
 on:
@@ -53,9 +53,15 @@ jobs:
         id: env
         if: steps.files.outputs.list != ''
         run: |
-          BLUE=$(curl -sf -H "Authorization: Bearer $CF_CMA_TOKEN" \
-            "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/master" | jq -r .environment.sys.id)
-          GREEN="master-$(date -u +%Y-%m-%d-%H%M)"
+          auth="Authorization: Bearer $CF_CMA_TOKEN"
+          BLUE=$(curl -sf -H "$auth" "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/master" | jq -r .environment.sys.id)
+          ENVS=$(curl -sf -H "$auth" "$CF_API/spaces/$CF_SPACE_ID/environments?limit=100" | jq -r '.items[].sys.id')
+          # Next minor version after the highest v_X.Y.Z among all environments.
+          LATEST=$(echo "$ENVS" | sed -nE 's/^v_([0-9]+)\.([0-9]+)\.([0-9]+).*/\1 \2 \3/p' | sort -n -k1,1 -k2,2 -k3,3 | tail -1)
+          read -r MAJ MIN _ <<< "${LATEST:-1 -1 0}"
+          GREEN="v_${MAJ}.$((MIN + 1)).0-$(date -u +%m-%d-%y)"
+          n=2; base="$GREEN"
+          while echo "$ENVS" | grep -qx "$GREEN"; do GREEN="${base}-${n}"; n=$((n + 1)); done
           echo "Blue (live): $BLUE  Green (new): $GREEN"
           contentful space environment create \
             --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
@@ -89,25 +95,11 @@ jobs:
         env:
           GREEN: ${{ steps.env.outputs.green }}
         run: |
-          for alias in master development; do
+          for alias in master dev; do
             contentful space environment-alias update \
               --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
               --alias-id "$alias" --target-environment-id "$GREEN"
           done
-
-      - name: Keep blue for rollback, delete older releases
-        if: steps.files.outputs.list != ''
-        env:
-          BLUE: ${{ steps.env.outputs.blue }}
-          GREEN: ${{ steps.env.outputs.green }}
-        run: |
-          curl -sf -H "Authorization: Bearer $CF_CMA_TOKEN" "$CF_API/spaces/$CF_SPACE_ID/environments?limit=100" \
-            | jq -r --arg blue "$BLUE" --arg green "$GREEN" \
-                '.items[] | select(.sys.id | startswith("master-")) | select(.sys.id != $blue and .sys.id != $green) | select((.sys.aliases // []) | length == 0) | .sys.id' \
-            | while read -r old; do
-                echo "Deleting $old"
-                contentful space environment delete --space-id "$CF_SPACE_ID" --environment-id "$old" --management-token "$CF_CMA_TOKEN"
-              done
 
       - name: Summary
         if: steps.files.outputs.list != ''
