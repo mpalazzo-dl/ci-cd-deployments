@@ -156,20 +156,6 @@ export default async function ArticlePage({
             >
               {pageResponse.title}
             </H3>
-            {pageResponse.subhead && (
-              <Text
-                data-slot="article-subhead"
-                variant="subtitle1"
-                className="mt-3 text-muted"
-                {...ContentfulLivePreview.getProps({
-                  entryId: pageResponse.sys.id,
-                  fieldId: "subhead",
-                  locale: lang,
-                })}
-              >
-                {pageResponse.subhead}
-              </Text>
-            )}
             <ArticleTags tags={pageResponse.contentfulMetadata?.tags} />
           </Box>
           <Box data-slot="article-body" className="my-8">

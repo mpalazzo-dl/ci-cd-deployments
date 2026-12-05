@@ -25,7 +25,6 @@ export const ArticlePageQuery = gql`
     ) {
       items {
         title
-        subhead
         slug
         publishDate
         featuredImage {

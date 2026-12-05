@@ -214,20 +214,6 @@ const ArticlePreviewBody = ({ slug }: ArticlePreviewClientProps) => {
             >
               {article.title}
             </H3>
-            {article.subhead && (
-              <Text
-                data-slot="article-subhead"
-                variant="subtitle1"
-                className="mt-3 text-muted"
-                {...ContentfulLivePreview.getProps({
-                  entryId: article.sys.id,
-                  fieldId: "subhead",
-                  locale: lang,
-                })}
-              >
-                {article.subhead}
-              </Text>
-            )}
             <ArticleTags tags={article.contentfulMetadata?.tags} />
           </Box>
           <Box data-slot="article-body" className="my-8">
