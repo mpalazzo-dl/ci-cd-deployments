@@ -6,24 +6,28 @@
 - `contentful login` · `contentful space use -s <space-id>`
 
 ## Run it
-1. **Create environment** `feature-subhead` from `master`; add it to the API key; set `NEXT_PUBLIC_CF_ENVIRONMENT=feature-subhead` in `.env.local`
+1. **Branch + environment**
+   - `git checkout main && git pull && git checkout -b feature/article-subhead`
+   - Contentful: create environment `article-subhead` from `master`; add it to the API key
+   - `.env.local`: `NEXT_PUBLIC_CF_ENVIRONMENT=article-subhead`
 2. **Model:** Article → add **Subhead** (Short text, `subhead`); fill it on one article
-3. **UI:** `git checkout feature/article-subhead` · `npm run dev`
-4. **Review:**
+3. **Code:** add the Subhead UI · `npm run dev` · view the article
+4. **Merge show:** `contentful merge show --se article-subhead --te master`
+5. **Merge export:** `contentful merge export --se article-subhead --te master`
+6. **Git:**
    ```bash
-   contentful merge show   --se feature-subhead --te master
-   contentful merge export --se feature-subhead --te master
+   git status
+   git add -A && git commit -m "feat: add subhead to Article"
+   git push -u origin feature/article-subhead
    ```
-5. **PR:**
-   ```bash
-   git add migrations && git commit -m "feat(model): add subhead to Article"
-   git push -u origin feature/article-subhead && gh pr create --fill
-   ```
-   → Action creates `pr-<n>-<sha>`, runs the migration, points `dev` at it
-6. **Merge** → Action clones production into the next `v_` environment, migrates, swaps `master` to it
-7. **Clean up:** `.env.local` back to `master`; delete `feature-subhead`
+7. **PR** to `main`
+8. **Watch "PR test environment":** clones production into `pr-<n>-<sha>`, migrates, points `dev` at it
+9. **Merge the PR**
+10. **Watch "blue/green release":** clones production into the next `v_` env, migrates, swaps `master` + `dev`
+11. **Show the swap:** Settings → Environments
+12. **Clean up:** `.env.local` back to `master`; delete `article-subhead`
 
 ## Rollback
 ```bash
-contentful space environment-alias update -s <space-id> -a master -e <previous-env>
+contentful space environment-alias update -a master -e <previous-env>
 ```
