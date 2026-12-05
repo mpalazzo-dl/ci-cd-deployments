@@ -61,7 +61,7 @@ jobs:
           SRC=$(curl -sf -H "Authorization: Bearer $CF_CMA_TOKEN" \
             "$CF_API/spaces/$CF_SPACE_ID/environment_aliases/master" | jq -r .environment.sys.id)
           ENV="pr-${PR}-${SHA::7}"
-          NAME=$(echo "PR #${PR} ${TITLE}" | cut -c1-60)
+          NAME=$(echo "PR #${PR} ${TITLE}" | cut -c1-40)  # API max: 40 chars
           echo "Cloning $SRC (master alias) into $ENV"
           contentful space environment create \
             --space-id "$CF_SPACE_ID" --management-token "$CF_CMA_TOKEN" \
